@@ -1,4 +1,4 @@
-﻿<!DOCTYPE html>
+<!DOCTYPE html>
 <html lang="pt-BR">
 <head>
   <meta charset="UTF-8" />
@@ -138,13 +138,16 @@
       if (!navigator.geolocation) return alert('GPS não suportado neste navegador.');
       el('btnGps').textContent = 'GPS: ON';
       watchId = navigator.geolocation.watchPosition((pos) => {
-        const { latitude: lat, longitude: lon, speed } = pos.coords;
+        const { latitude: lat, longitude: lon, speed, accuracy } = pos.coords;
         state.speedKmh = (speed != null && !Number.isNaN(speed)) ? speed * 3.6 : state.speedKmh;
-        if (state.lastLat != null && state.lastLon != null) {
+        const goodAccuracy = (accuracy == null || accuracy <= 50);
+        if (goodAccuracy && state.lastLat != null && state.lastLon != null) {
           const dist = haversineKm(state.lastLat, state.lastLon, lat, lon);
-          if (dist >= 0.015) state.rangeKm = Math.max(0, (state.rangeKm || 0) - dist);
+          if (dist >= 0.02 && dist <= 2) {
+            state.rangeKm = Math.max(0, (state.rangeKm || 0) - dist);
+          }
         }
-        state.lastLat = lat; state.lastLon = lon;
+        if (goodAccuracy) { state.lastLat = lat; state.lastLon = lon; }
         lookupStreet(lat, lon);
         render();
       }, (err) => { el('streetSub').textContent = 'Erro GPS: ' + err.message; }, { enableHighAccuracy: true, maximumAge: 1000 });
