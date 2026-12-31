@@ -1,0 +1,156 @@
+﻿<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#0b0f17" />
+  <link rel="manifest" href="./manifest.json" />
+  <title>Autonomia e Velocidade</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: system-ui, -apple-system, sans-serif; background: #0b0f17; color: #f8fafc; padding: 14px; }
+    .top { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 12px; }
+    .top h1 { margin: 0; font-size: 1.05rem; }
+    .btn { background: #1e293b; color: #f8fafc; border: 1px solid #334155; border-radius: 10px; padding: 8px 12px; font-weight: 600; cursor: pointer; }
+    .btn.primary { background: #16a34a; border-color: #22c55e; }
+    .street { background: #111827; border: 1px solid #1f2937; border-radius: 14px; padding: 12px; margin-bottom: 12px; display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+    .street-title { font-weight: 700; font-size: 1rem; }
+    .street-sub { color: #94a3b8; font-size: 0.85rem; margin-top: 2px; }
+    .gauges { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 12px; }
+    .gauge-card { background: #111827; border: 1px solid #1f2937; border-radius: 16px; padding: 12px; text-align: center; }
+    .gauge-label { color: #94a3b8; font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.05em; }
+    .gauge-val { font-size: 2.1rem; font-weight: 800; margin: 6px 0 2px; }
+    .gauge-unit { color: #64748b; font-size: 0.8rem; }
+    .panel { background: #111827; border: 1px solid #1f2937; border-radius: 16px; padding: 14px; display: grid; gap: 10px; }
+    .row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    label { display: block; font-size: 0.78rem; color: #94a3b8; margin-bottom: 4px; }
+    input { width: 100%; background: #0b0f17; color: #f8fafc; border: 1px solid #334155; border-radius: 10px; padding: 9px 10px; font-size: 0.95rem; }
+    .alert { display: none; background: #7f1d1d; border: 1px solid #ef4444; color: #fecaca; border-radius: 12px; padding: 10px; text-align: center; font-weight: 700; margin-bottom: 10px; }
+    @media (orientation: landscape) and (max-height: 550px) {
+      .layout { display: grid; grid-template-columns: 1.15fr 0.85fr; gap: 12px; align-items: start; }
+    }
+  </style>
+</head>
+<body>
+  <div class="top">
+    <h1>Autonomia &amp; Velocidade</h1>
+    <div style="display:flex;gap:8px;">
+      <button id="btnGps" class="btn primary" type="button">GPS: OFF</button>
+      <button id="btnStreet" class="btn" type="button">Rua: ON</button>
+    </div>
+  </div>
+  <div id="alertBox" class="alert">HORA DE ABASTECER!</div>
+  <div class="layout">
+    <div>
+      <div class="street">
+        <div>
+          <div id="streetName" class="street-title">Aguardando GPS...</div>
+          <div id="streetSub" class="street-sub">Sem coordenadas</div>
+        </div>
+      </div>
+      <div class="gauges">
+        <div class="gauge-card">
+          <div class="gauge-label">Velocidade</div>
+          <div id="speedVal" class="gauge-val">0</div>
+          <div class="gauge-unit">km/h</div>
+        </div>
+        <div class="gauge-card">
+          <div class="gauge-label">Autonomia</div>
+          <div id="rangeVal" class="gauge-val">0.0</div>
+          <div class="gauge-unit">km restantes</div>
+        </div>
+      </div>
+    </div>
+    <div class="panel">
+      <div class="row">
+        <div><label for="price">Preço (R$/L)</label><input id="price" type="number" step="0.01" value="6.00" /></div>
+        <div><label for="kml">Consumo (km/L)</label><input id="kml" type="number" step="0.1" value="10.0" /></div>
+      </div>
+      <div class="row">
+        <div><label for="amount">Valor (R$)</label><input id="amount" type="number" step="0.01" placeholder="Ex: 50" /></div>
+        <div><label for="reserve">Reserva (km)</label><input id="reserve" type="number" step="1" value="30" /></div>
+      </div>
+      <div class="row">
+        <button id="btnSet" class="btn primary" type="button">Substituir</button>
+        <button id="btnAdd" class="btn" type="button">Somar Saldo</button>
+      </div>
+      <div class="row">
+        <button id="btnMinus10" class="btn" type="button">-10 km</button>
+        <button id="btnReset" class="btn" type="button">Zerar</button>
+      </div>
+    </div>
+  </div>
+  <script>
+    const KEY = 'autonomia_pwa_state_v1';
+    const state = Object.assign({ rangeKm: 0, speedKmh: 0, lastLat: null, lastLon: null, lastStreetAt: 0, streetEnabled: true }, JSON.parse(localStorage.getItem(KEY) || '{}'));
+    let watchId = null;
+    const el = (id) => document.getElementById(id);
+    function save() { localStorage.setItem(KEY, JSON.stringify(state)); }
+    function haversineKm(lat1, lon1, lat2, lon2) {
+      const R = 6371, toRad = (d) => d * Math.PI / 180;
+      const dLat = toRad(lat2 - lat1), dLon = toRad(lon2 - lon1);
+      const a = Math.sin(dLat/2)**2 + Math.cos(toRad(lat1))*Math.cos(toRad(lat2))*Math.sin(dLon/2)**2;
+      return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+    }
+    function render() {
+      el('speedVal').textContent = Math.round(state.speedKmh || 0);
+      el('rangeVal').textContent = Math.max(0, state.rangeKm || 0).toFixed(1);
+      el('btnStreet').textContent = state.streetEnabled ? 'Rua: ON' : 'Rua: OFF';
+      const reserve = parseFloat(el('reserve').value) || 30;
+      el('alertBox').style.display = (state.rangeKm > 0 && state.rangeKm <= reserve) ? 'block' : 'none';
+      save();
+    }
+    async function lookupStreet(lat, lon) {
+      if (!state.streetEnabled) { el('streetName').textContent = 'Busca de rua desativada'; return; }
+      const now = Date.now();
+      if (now - state.lastStreetAt < 12000) return;
+      state.lastStreetAt = now;
+      el('streetSub').textContent = 'Buscando endereço...';
+      try {
+        const res = await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lon}`, { headers: { 'Accept': 'application/json' } });
+        const data = await res.json();
+        const a = data.address || {};
+        el('streetName').textContent = a.road || a.pedestrian || a.suburb || data.display_name || 'Rua não identificada';
+        el('streetSub').textContent = [a.suburb, a.city || a.town || a.municipality].filter(Boolean).join(' - ') || `${lat.toFixed(5)}, ${lon.toFixed(5)}`;
+      } catch {
+        el('streetSub').textContent = 'Sem conexão para rua (GPS ativo)';
+      }
+    }
+    function calcKm() {
+      const price = parseFloat(el('price').value) || 0;
+      const kml = parseFloat(el('kml').value) || 0;
+      const amount = parseFloat(el('amount').value) || 0;
+      return (price > 0 && kml > 0 && amount > 0) ? (amount / price) * kml : 0;
+    }
+    el('btnSet').onclick = () => { state.rangeKm = calcKm(); render(); };
+    el('btnAdd').onclick = () => { state.rangeKm = (state.rangeKm || 0) + calcKm(); render(); };
+    el('btnMinus10').onclick = () => { state.rangeKm = Math.max(0, (state.rangeKm || 0) - 10); render(); };
+    el('btnReset').onclick = () => { state.rangeKm = 0; state.speedKmh = 0; state.lastLat = null; state.lastLon = null; render(); };
+    el('btnStreet').onclick = () => { state.streetEnabled = !state.streetEnabled; render(); };
+    el('btnGps').onclick = () => {
+      if (watchId !== null) {
+        navigator.geolocation.clearWatch(watchId);
+        watchId = null;
+        el('btnGps').textContent = 'GPS: OFF';
+        el('btnGps').classList.remove('primary');
+        return;
+      }
+      if (!navigator.geolocation) return alert('GPS não suportado neste navegador.');
+      el('btnGps').textContent = 'GPS: ON';
+      watchId = navigator.geolocation.watchPosition((pos) => {
+        const { latitude: lat, longitude: lon, speed } = pos.coords;
+        state.speedKmh = (speed != null && !Number.isNaN(speed)) ? speed * 3.6 : state.speedKmh;
+        if (state.lastLat != null && state.lastLon != null) {
+          const dist = haversineKm(state.lastLat, state.lastLon, lat, lon);
+          if (dist >= 0.015) state.rangeKm = Math.max(0, (state.rangeKm || 0) - dist);
+        }
+        state.lastLat = lat; state.lastLon = lon;
+        lookupStreet(lat, lon);
+        render();
+      }, (err) => { el('streetSub').textContent = 'Erro GPS: ' + err.message; }, { enableHighAccuracy: true, maximumAge: 1000 });
+    };
+    if ('serviceWorker' in navigator) { navigator.serviceWorker.register('./sw.js').catch(() => {}); }
+    render();
+  </script>
+</body>
+</html>
